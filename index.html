@@ -1,0 +1,670 @@
+<!--
+ * ============================================================================
+ * 車速連動・LiDAR車間距離＆衝突予測(TTC)アラート 完全全画面 PWA版
+ * ============================================================================
+ * バージョン: v2.7.0 PWA
+ * 更新日時:   2026/12/21
+ * 内容:       GitHub Pages用の完全全画面アプリ版（青いGAS帯なし）
+ *             ログ記録のみ裏側で GAS doPost() へ fetch POST 送信
+ * ============================================================================
+-->
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <title>LiDAR車間モニター</title>
+
+  <!-- ★ iPhoneホーム画面アイコン＆完全全画面設定 -->
+  <link rel="apple-touch-icon" sizes="180x180" href="./icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="車間モニター">
+
+  <!-- ★ Androidホーム画面アイコン設定 -->
+  <link rel="manifest" href="./launcher_manifest.json">
+  <meta name="theme-color" content="#020617">
+
+  <style>
+    :root {
+      --bg-dark: #020617;
+      --card-bg: #0F172A;
+      --panel-bg: #1E293B;
+      --text-main: #F8FAFC;
+      --text-muted: #94A3B8;
+      --primary: #38BDF8;
+      --border: #334155;
+      --ok-bg: #064E3B;
+      --ok-border: #10B981;
+      --warn-bg: #78350F;
+      --warn-border: #F59E0B;
+      --danger-bg: #7F1D1D;
+      --danger-border: #EF4444;
+      --critical-bg: #991B1B;
+      --critical-border: #FCA5A5;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+      background-color: var(--bg-dark);
+      color: var(--text-main);
+      min-height: 100dvh;
+      padding: max(14px, env(safe-area-inset-top)) 14px max(14px, env(safe-area-inset-bottom)) 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .audio-banner {
+      background: linear-gradient(90deg, #0284C7, #2563EB);
+      color: #FFFFFF;
+      text-align: center;
+      padding: 12px 14px;
+      border-radius: 10px;
+      font-weight: 800;
+      font-size: 14px;
+      cursor: pointer;
+      box-shadow: 0 4px 12px rgba(37, 99, 235, 0.35);
+    }
+    .hidden { display: none !important; }
+
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .header-left {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+    .header h1 {
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .version-tag {
+      font-size: 11px;
+      font-weight: 700;
+      color: #cbd5e1;
+      background: rgba(148, 163, 184, 0.2);
+      padding: 2px 7px;
+      border-radius: 999px;
+      flex-shrink: 0;
+    }
+    .btn-gear {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--card-bg);
+      color: #F8FAFC;
+      font-size: 19px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      cursor: pointer;
+    }
+
+    .status-row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    .badge {
+      padding: 5px 11px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 700;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      color: var(--text-muted);
+    }
+    .badge.gps-on { border-color: #10B981; color: #34D399; background: rgba(16, 185, 129, 0.12); }
+    .badge.unsent { border-color: #F59E0B; color: #FBBF24; background: rgba(245, 158, 11, 0.15); cursor: pointer; }
+    .badge.sim-active { border-color: #38BDF8; color: #38BDF8; background: rgba(56, 189, 248, 0.15); cursor: pointer; }
+
+    .hero-card {
+      background: var(--card-bg);
+      border: 2px solid var(--border);
+      border-radius: 18px;
+      padding: 20px 18px;
+      text-align: center;
+      transition: background-color 0.2s ease, border-color 0.2s ease;
+    }
+    .hero-card.state-ok { background: var(--ok-bg); border-color: var(--ok-border); }
+    .hero-card.state-warn { background: var(--warn-bg); border-color: var(--warn-border); }
+    .hero-card.state-danger { background: var(--danger-bg); border-color: var(--danger-border); }
+    .hero-card.state-critical {
+      background: var(--critical-bg);
+      border-color: var(--critical-border);
+      animation: pulseCritical 0.45s infinite alternate;
+    }
+    @keyframes pulseCritical {
+      from { box-shadow: 0 0 0 rgba(239, 68, 68, 0.2); transform: scale(1); }
+      to   { box-shadow: 0 0 28px rgba(239, 68, 68, 0.85); transform: scale(1.006); }
+    }
+
+    .hero-status { font-size: 19px; font-weight: 800; margin-bottom: 6px; line-height: 1.3; }
+    .hero-distance { display: flex; justify-content: center; align-items: baseline; gap: 6px; margin: 4px 0 12px 0; }
+    .distance-val { font-size: 66px; font-weight: 900; line-height: 1; letter-spacing: -1px; font-variant-numeric: tabular-nums; }
+    .distance-unit { font-size: 24px; font-weight: 700; color: rgba(248, 250, 252, 0.85); }
+
+    .ratio-wrap { max-width: 560px; margin: 0 auto 14px auto; }
+    .ratio-labels { display: flex; justify-content: space-between; font-size: 12px; font-weight: 700; color: rgba(248, 250, 252, 0.8); margin-bottom: 5px; }
+    .ratio-track { height: 10px; background: rgba(2, 6, 23, 0.55); border-radius: 999px; overflow: hidden; }
+    .ratio-bar { height: 100%; width: 0%; border-radius: 999px; background: #10B981; transition: width 0.2s ease, background-color 0.2s ease; }
+
+    .metrics-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; max-width: 640px; margin: 0 auto; }
+    .metric-box { background: rgba(2, 6, 23, 0.35); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 10px; padding: 8px 6px; }
+    .metric-label { font-size: 11px; color: rgba(226, 232, 240, 0.78); margin-bottom: 3px; }
+    .metric-val { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+
+    .control-bar { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; }
+    .btn-control { padding: 13px 14px; border-radius: 12px; border: none; font-size: 15px; font-weight: 800; color: #FFFFFF; cursor: pointer; display: flex; justify-content: center; align-items: center; gap: 6px; }
+    .btn-control.stop-mode { background: #DC2626; }
+    .btn-control.resume-mode { background: #059669; }
+    .btn-control.sound-test { background: #1E293B; border: 1px solid var(--primary); color: #38BDF8; }
+
+    .hid-input-wrap { position: relative; display: flex; align-items: center; background: #0F172A; border: 2px solid var(--primary); border-radius: 10px; padding: 11px 14px; min-height: 46px; cursor: text; }
+    .hid-input-wrap.focused { box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.28); }
+    .hid-display-text { color: #94A3B8; font-size: 14px; font-weight: 700; pointer-events: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .hid-display-text.receiving { color: #38BDF8; }
+    .hid-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: none; outline: none; background: transparent; color: transparent; font-size: 16px; }
+
+    .card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; flex: 1; }
+    .card-header { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; color: var(--text-muted); margin-bottom: 8px; }
+    .log-list { list-style: none; max-height: 220px; overflow-y: auto; }
+    .log-item { display: flex; justify-content: space-between; align-items: center; padding: 7px 4px; border-bottom: 1px solid rgba(51, 65, 85, 0.6); font-size: 12px; gap: 8px; }
+    .log-item:last-child { border-bottom: none; }
+
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(2, 6, 23, 0.82); z-index: 1000; display: flex; justify-content: center; align-items: center; padding: 20px; }
+    .modal-panel { background: #0F172A; border: 1px solid var(--border); border-radius: 18px; width: 100%; max-width: 500px; max-height: 88vh; display: flex; flex-direction: column; overflow: hidden; }
+    .modal-header { padding: 14px 18px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .modal-title { font-size: 16px; font-weight: 800; display: flex; align-items: center; gap: 8px; }
+    .btn-close { background: #1E293B; color: #F8FAFC; border: 1px solid var(--border); padding: 6px 14px; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; }
+    .modal-body { padding: 16px 18px 24px 18px; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+    .section-title { font-size: 12px; font-weight: 800; color: var(--text-muted); margin-bottom: 6px; }
+    .toggle-card { background: #1E293B; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; gap: 8px; cursor: pointer; margin-bottom: 6px; }
+    .toggle-text { font-size: 13px; font-weight: 700; }
+    .toggle-sub { display: block; font-size: 11px; font-weight: 400; color: var(--text-muted); }
+    .switch { position: relative; width: 42px; height: 24px; flex-shrink: 0; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; inset: 0; background: #475569; border-radius: 999px; transition: 0.2s; }
+    .slider:before { content: ""; position: absolute; width: 18px; height: 18px; left: 3px; bottom: 3px; background: #FFFFFF; border-radius: 50%; transition: 0.2s; }
+    .switch input:checked + .slider { background: #10B981; }
+    .switch input:checked + .slider:before { transform: translateX(18px); }
+    .param-row { background: #1E293B; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; margin-bottom: 6px; }
+    .param-select { padding: 6px 10px; border-radius: 8px; border: 1px solid var(--primary); background: #020617; color: #FFFFFF; font-size: 14px; font-weight: 800; }
+    .sim-btn { width: 100%; padding: 11px 12px; border-radius: 10px; border: none; font-size: 13px; font-weight: 800; color: #FFFFFF; cursor: pointer; margin-bottom: 6px; }
+    .sim-btn.normal { background: #0284C7; }
+    .sim-btn.brake { background: #C2410C; }
+    .sim-btn.flush { background: #334155; border: 1px solid #475569; }
+    .sim-btn.stop { background: #475569; }
+    .footer-ver { text-align: right; font-size: 12px; color: #94a3b8; padding-top: 2px; }
+  </style>
+</head>
+<body>
+
+  <div id="audioBanner" class="audio-banner" onclick="initAudio(false)">
+    🔊 音を有効にするため、ここを1回タップしてください
+  </div>
+
+  <div class="header">
+    <div class="header-left">
+      <h1>📡 車間＆衝突アラート</h1>
+      <span class="version-tag">v2.7.0 PWA</span>
+    </div>
+    <button class="btn-gear" onclick="openSettingsModal()" aria-label="設定を開く">⚙️</button>
+  </div>
+
+  <div class="status-row">
+    <span id="gpsBadge" class="badge">GPS: 停止中</span>
+    <span id="unsentBadge" class="badge" onclick="flushLogsNow()">未送信: 0件</span>
+    <span id="simBadge" class="badge sim-active hidden" onclick="stopSim()">🧪 シミュ中（タップで停止）</span>
+  </div>
+
+  <div id="heroCard" class="hero-card">
+    <div id="heroStatus" class="hero-status">マイコン接続待機中</div>
+    <div class="hero-distance">
+      <span id="distanceVal" class="distance-val">--.-</span>
+      <span class="distance-unit">m</span>
+    </div>
+
+    <div class="ratio-wrap">
+      <div class="ratio-labels">
+        <span>実測車間 / 推奨車間</span>
+        <span id="recLabel">推奨車間: -- m</span>
+      </div>
+      <div class="ratio-track">
+        <div id="ratioBar" class="ratio-bar"></div>
+      </div>
+    </div>
+
+    <div class="metrics-grid">
+      <div class="metric-box"><div class="metric-label">走行速度</div><div id="speedVal" class="metric-val">-- km/h</div></div>
+      <div class="metric-box"><div class="metric-label">推奨車間距離</div><div id="recVal" class="metric-val">-- m</div></div>
+      <div class="metric-box"><div class="metric-label">接近速度</div><div id="closingVal" class="metric-val">-- m/s</div></div>
+      <div class="metric-box"><div class="metric-label">衝突余裕 (TTC)</div><div id="ttcVal" class="metric-val">-- 秒</div></div>
+    </div>
+  </div>
+
+  <div class="control-bar">
+    <button id="btnToggleRun" class="btn-control stop-mode" onclick="toggleMonitoring()">⏹️ 計測を停止する</button>
+    <button class="btn-control sound-test" onclick="testAlertSound()">🔊 音テスト</button>
+  </div>
+
+  <div id="hidWrap" class="hid-input-wrap" onclick="focusHidInput()">
+    <span id="hidDisplayText" class="hid-display-text">📡 USB-Cマイコンからの距離入力を待機中（ここをタップ）</span>
+    <input type="password" id="hidInput" class="hid-input" autocomplete="new-password" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="none">
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <span>📋 最新の計測ログ</span>
+      <span id="sentCountLabel">送信済: 0件</span>
+    </div>
+    <ul id="logList" class="log-list">
+      <li class="log-item" style="color:#64748B;">まだ計測データはありません</li>
+    </ul>
+  </div>
+
+  <div class="footer-ver">LiDAR Distance Monitor v2.7.0 PWA</div>
+
+  <div id="settingsModal" class="modal-backdrop hidden" onclick="onModalBackdropClick(event)">
+    <div class="modal-panel">
+      <div class="modal-header">
+        <div class="modal-title">⚙️ 設定・動作テスト <span class="version-tag">v2.7.0 PWA</span></div>
+        <button class="btn-close" onclick="closeSettingsModal()">閉じる</button>
+      </div>
+      <div class="modal-body">
+        <div>
+          <div class="section-title">機能スイッチ</div>
+          <label class="toggle-card">
+            <span class="toggle-text">🛰️ GPS速度連携<span class="toggle-sub">走行速度に合わせて推奨車間を自動計算</span></span>
+            <span class="switch"><input type="checkbox" id="optGps" onchange="toggleGps()"><span class="slider"></span></span>
+          </label>
+          <label class="toggle-card">
+            <span class="toggle-text">🔊 アラート音<span class="toggle-sub">車間警告＆衝突緊急音を鳴らす</span></span>
+            <span class="switch"><input type="checkbox" id="optSound" checked onchange="saveSettings()"><span class="slider"></span></span>
+          </label>
+          <label class="toggle-card">
+            <span class="toggle-text">📝 シート記録<span class="toggle-sub">スプレッドシートへ自動保存</span></span>
+            <span class="switch"><input type="checkbox" id="optLog" checked onchange="saveSettings()"><span class="slider"></span></span>
+          </label>
+          <label class="toggle-card">
+            <span class="toggle-text">⏱️ 1秒間引き記録<span class="toggle-sub">1秒間の最小距離のみ保存して軽量化</span></span>
+            <span class="switch"><input type="checkbox" id="optThrottle" checked onchange="saveSettings()"><span class="slider"></span></span>
+          </label>
+          <label class="toggle-card">
+            <span class="toggle-text">⚠️ 警報時のみ記録<span class="toggle-sub">危険イベントだけ抽出して保存</span></span>
+            <span class="switch"><input type="checkbox" id="optAlertOnly" onchange="saveSettings()"><span class="slider"></span></span>
+          </label>
+        </div>
+
+        <div>
+          <div class="section-title">判定基準</div>
+          <div class="param-row">
+            <span>🛡️ 安全車間時間</span>
+            <select id="paramHeadway" class="param-select" onchange="saveSettings()">
+              <option value="1.0">1.0 秒</option><option value="1.5">1.5 秒</option><option value="2.0" selected>2.0 秒</option>
+              <option value="2.5">2.5 秒</option><option value="3.0">3.0 秒</option><option value="3.5">3.5 秒</option><option value="4.0">4.0 秒</option>
+            </select>
+          </div>
+          <div class="param-row">
+            <span>🚨 衝突警報 (TTC)</span>
+            <select id="paramTtc" class="param-select" onchange="saveSettings()">
+              <option value="1.0">1.0 秒未満</option><option value="1.5">1.5 秒未満</option><option value="2.0">2.0 秒未満</option>
+              <option value="2.5" selected>2.5 秒未満</option><option value="3.0">3.0 秒未満</option><option value="4.0">4.0 秒未満</option>
+            </select>
+          </div>
+          <div class="param-row">
+            <span>🅿️ 最低マージン（停車時）</span>
+            <select id="paramMinDist" class="param-select" onchange="saveSettings()">
+              <option value="1.0">1.0 m</option><option value="2.0">2.0 m</option><option value="3.0" selected>3.0 m</option>
+              <option value="4.0">4.0 m</option><option value="5.0">5.0 m</option><option value="7.0">7.0 m</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div class="section-title">データ送信 ＆ 動作テスト</div>
+          <button class="sim-btn flush" onclick="flushLogsNow()">☁️ 未送信ログを今すぐシートへ送信</button>
+          <button class="sim-btn normal" onclick="startSim('normal')">▶️ 通常走行シミュ（50km/h）</button>
+          <button class="sim-btn brake" onclick="startSim('brake')">💥 前車急ブレーキ再現（衝突テスト）</button>
+          <button id="btnStopSim" class="sim-btn stop hidden" onclick="stopSim()">⏹️ シミュレーション停止</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // ========================================================================
+    // ★ ログ送信先 GAS ウェブアプリURL（LidarLogger.gs をデプロイした /exec URL）
+    // ========================================================================
+    var GAS_LIDAR_URL = "ここにLidarLoggerのGASウェブアプリURLを貼り付け";
+
+    var STORAGE_LOGS_KEY = 'lidar_unsent_logs_v2';
+    var STORAGE_CONF_KEY = 'lidar_settings_v2';
+    var FLUSH_INTERVAL_MS = 10000;
+
+    var audioCtx = null, lastAlertSoundMs = 0, isMonitoring = true;
+    var htmlAudioMap = null, isAudioUnlocked = false, isSettingsOpen = false;
+    var prevDist = null, prevDistTimeMs = 0;
+    var gpsWatchId = null, currentSpeedKmh = null, currentLat = null, currentLng = null;
+    var isFlushing = false, totalSentCount = 0, unsentLogsCache = [];
+    var throttleBucketSec = null, throttleMinEntry = null, lastHeroClass = '';
+    var rawKeyBuffer = '', lastCodeHandledMs = 0, simTimer = null;
+
+    window.onload = function() {
+      loadSettings();
+      unsentLogsCache = loadUnsentLogsFromStorage();
+      updateUnsentBadge();
+      setupHidListeners();
+      focusHidInput();
+      document.addEventListener('click', function(e) {
+        if (!htmlAudioMap) initAudio(true);
+        if (isSettingsOpen) return;
+        var tag = e.target.tagName;
+        if (isMonitoring && tag !== 'BUTTON' && tag !== 'SELECT' && tag !== 'OPTION' && tag !== 'INPUT' && tag !== 'LABEL' && !e.target.closest('.modal-panel') && e.target.id !== 'audioBanner' && e.target.id !== 'unsentBadge' && e.target.id !== 'simBadge') {
+          focusHidInput();
+        }
+      });
+      setInterval(flushLogsNow, FLUSH_INTERVAL_MS);
+      window.addEventListener('online', flushLogsNow);
+    };
+
+    function focusHidInput() { if (isMonitoring && !isSettingsOpen) { var el = document.getElementById('hidInput'); if (el) el.focus(); } }
+    function openSettingsModal() { isSettingsOpen = true; var el = document.getElementById('hidInput'); if (el) el.blur(); document.getElementById('settingsModal').classList.remove('hidden'); }
+    function closeSettingsModal() { isSettingsOpen = false; document.getElementById('settingsModal').classList.add('hidden'); if (isMonitoring) setTimeout(focusHidInput, 80); }
+    function onModalBackdropClick(e) { if (e.target && e.target.id === 'settingsModal') closeSettingsModal(); }
+
+    function toggleMonitoring() {
+      isMonitoring = !isMonitoring;
+      var btn = document.getElementById('btnToggleRun'), disp = document.getElementById('hidDisplayText'), inputEl = document.getElementById('hidInput');
+      if (!isMonitoring) {
+        stopSim();
+        if (document.getElementById('optGps').checked) { document.getElementById('optGps').checked = false; toggleGps(); }
+        flushLogsNow();
+        rawKeyBuffer = '';
+        if (inputEl) { inputEl.value = ''; inputEl.blur(); }
+        btn.textContent = '▶️ 計測を再開する'; btn.className = 'btn-control resume-mode';
+        disp.textContent = '⏹️ 計測を停止中（再開ボタンでスタート）'; disp.className = 'hid-display-text';
+        document.getElementById('heroCard').className = 'hero-card'; document.getElementById('heroStatus').textContent = '⏹️ 計測停止中';
+      } else {
+        prevDist = null;
+        btn.textContent = '⏹️ 計測を停止する'; btn.className = 'btn-control stop-mode';
+        disp.textContent = '📡 USB-Cマイコンからの距離入力を待機中'; disp.className = 'hid-display-text';
+        document.getElementById('heroStatus').textContent = 'マイコン接続待機中';
+        focusHidInput();
+      }
+    }
+
+    function normalizeDistanceToken(raw) {
+      if (!raw) return '';
+      var s = String(raw).replace(/[０-９]/g, function(ch) { return String.fromCharCode(ch.charCodeAt(0) - 0xFEE0); }).replace(/[。．・]/g, '.').replace(/[ー―‐−]/g, '-').trim();
+      if (s.indexOf('---') !== -1) return '---';
+      var m = s.match(/\d+(?:\.\d+)?/);
+      return m ? m[0] : '';
+    }
+
+    function commitHidToken(rawText) {
+      if (!isMonitoring) return;
+      var token = normalizeDistanceToken(rawText);
+      if (!token) return;
+      var disp = document.getElementById('hidDisplayText');
+      disp.textContent = token === '---' ? '📡 受信OK: 計測範囲外 (---)' : '📡 受信OK: ' + Number(token).toFixed(2) + ' m';
+      disp.className = 'hid-display-text receiving';
+      handleDistanceInput(token);
+    }
+
+    function setupHidListeners() {
+      var inputEl = document.getElementById('hidInput'), wrapEl = document.getElementById('hidWrap');
+      if (!inputEl) return;
+      inputEl.addEventListener('focus', function() { if (wrapEl) wrapEl.classList.add('focused'); });
+      inputEl.addEventListener('blur', function() { if (wrapEl) wrapEl.classList.remove('focused'); });
+      inputEl.addEventListener('keydown', function(e) {
+        if (!isMonitoring) { e.preventDefault(); return; }
+        var code = e.code || '', key = e.key || '';
+        if (code === 'Enter' || code === 'NumpadEnter' || key === 'Enter') {
+          e.preventDefault();
+          var text = rawKeyBuffer || inputEl.value;
+          rawKeyBuffer = ''; inputEl.value = ''; lastCodeHandledMs = Date.now();
+          commitHidToken(text); return;
+        }
+        var ch = '';
+        if (/^Digit[0-9]$/.test(code)) ch = code.charAt(5);
+        else if (/^Numpad[0-9]$/.test(code)) ch = code.charAt(6);
+        else if (code === 'Period' || code === 'NumpadDecimal') ch = '.';
+        else if (code === 'Minus' || code === 'NumpadSubtract') ch = '-';
+        else if (/^[0-9.\-]$/.test(key)) ch = key;
+        if (ch) { e.preventDefault(); rawKeyBuffer += ch; if (rawKeyBuffer.length > 24) rawKeyBuffer = rawKeyBuffer.slice(-12); lastCodeHandledMs = Date.now(); }
+      });
+      inputEl.addEventListener('input', function() {
+        if (!isMonitoring) { inputEl.value = ''; return; }
+        if (Date.now() - lastCodeHandledMs < 150) return;
+        var val = inputEl.value || '';
+        if (val.indexOf('\n') !== -1 || val.indexOf('\r') !== -1) { inputEl.value = ''; rawKeyBuffer = ''; commitHidToken(val); }
+      });
+    }
+
+    function buildBeepWavUrl(tones) {
+      var sampleRate = 22050, totalSamples = 0;
+      for (var i = 0; i < tones.length; i++) totalSamples += Math.floor(sampleRate * (tones[i].dur + (tones[i].gap || 0)));
+      var buffer = new ArrayBuffer(44 + totalSamples * 2), view = new DataView(buffer);
+      function writeStr(o, s) { for (var j = 0; j < s.length; j++) view.setUint8(o + j, s.charCodeAt(j)); }
+      writeStr(0, 'RIFF'); view.setUint32(4, 36 + totalSamples * 2, true); writeStr(8, 'WAVE');
+      writeStr(12, 'fmt '); view.setUint32(16, 16, true); view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true); view.setUint32(24, sampleRate, true);
+      view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true); writeStr(36, 'data'); view.setUint32(40, totalSamples * 2, true);
+      var offset = 44;
+      for (var t = 0; t < tones.length; t++) {
+        var tone = tones[t], n = Math.floor(sampleRate * tone.dur), g = Math.floor(sampleRate * (tone.gap || 0)), vol = tone.vol || 0.7;
+        for (var s = 0; s < n; s++) {
+          var env = s < 150 ? s / 150 : (s > n - 250 ? Math.max(0, (n - s) / 250) : 1.0);
+          var sample = Math.sin(2 * Math.PI * tone.freq * (s / sampleRate)) * vol * env;
+          view.setInt16(offset, Math.max(-32767, Math.min(32767, Math.floor(sample * 32767))), true); offset += 2;
+        }
+        for (var gg = 0; gg < g; gg++) { view.setInt16(offset, 0, true); offset += 2; }
+      }
+      return URL.createObjectURL(new Blob([buffer], { type: 'audio/wav' }));
+    }
+
+    function ensureHtmlAudio() {
+      if (htmlAudioMap) return;
+      htmlAudioMap = {
+        test: new Audio(buildBeepWavUrl([{ freq: 1050, dur: 0.12, gap: 0.04 }, { freq: 1400, dur: 0.16 }])),
+        warn: new Audio(buildBeepWavUrl([{ freq: 720, dur: 0.16, vol: 0.65 }])),
+        danger: new Audio(buildBeepWavUrl([{ freq: 1050, dur: 0.11, gap: 0.05, vol: 0.8 }, { freq: 1050, dur: 0.11, vol: 0.8 }])),
+        critical: new Audio(buildBeepWavUrl([{ freq: 1600, dur: 0.08, gap: 0.03, vol: 0.9 }, { freq: 1200, dur: 0.08, gap: 0.03, vol: 0.9 }, { freq: 1600, dur: 0.10, vol: 0.9 }]))
+      };
+    }
+
+    function initAudio(silent) {
+      try {
+        ensureHtmlAudio();
+        if (!isAudioUnlocked) {
+          isAudioUnlocked = true;
+          Object.keys(htmlAudioMap).forEach(function(k) {
+            if (!silent && k === 'test') return;
+            var a = htmlAudioMap[k]; a.muted = true;
+            var p = a.play();
+            if (p && p.then) p.then(function() { a.pause(); a.currentTime = 0; a.muted = false; }).catch(function() { a.muted = false; });
+          });
+        }
+        document.getElementById('audioBanner').classList.add('hidden');
+        if (!silent) playHtmlSound('test');
+      } catch (e) {}
+      if (isMonitoring && !silent) focusHidInput();
+    }
+
+    function playHtmlSound(key) {
+      try { ensureHtmlAudio(); var a = htmlAudioMap[key]; if (!a) return; a.pause(); a.muted = false; a.currentTime = 0; var p = a.play(); if (p && p.catch) p.catch(function() {}); } catch (e) {}
+    }
+    function testAlertSound() { initAudio(false); }
+    function triggerAlertSound(level) {
+      if (!document.getElementById('optSound').checked) return;
+      var now = Date.now();
+      if (level === 'critical' && now - lastAlertSoundMs >= 450) { lastAlertSoundMs = now; playHtmlSound('critical'); }
+      else if (level === 'danger' && now - lastAlertSoundMs >= 900) { lastAlertSoundMs = now; playHtmlSound('danger'); }
+      else if (level === 'warn' && now - lastAlertSoundMs >= 1800) { lastAlertSoundMs = now; playHtmlSound('warn'); }
+    }
+
+    function loadSettings() {
+      try {
+        var raw = localStorage.getItem(STORAGE_CONF_KEY); if (!raw) return; var c = JSON.parse(raw);
+        if (typeof c.sound === 'boolean') document.getElementById('optSound').checked = c.sound;
+        if (typeof c.log === 'boolean') document.getElementById('optLog').checked = c.log;
+        if (typeof c.throttle === 'boolean') document.getElementById('optThrottle').checked = c.throttle;
+        if (typeof c.alertOnly === 'boolean') document.getElementById('optAlertOnly').checked = c.alertOnly;
+        if (c.headway) document.getElementById('paramHeadway').value = c.headway;
+        if (c.ttc) document.getElementById('paramTtc').value = c.ttc;
+        if (c.minDist) document.getElementById('paramMinDist').value = c.minDist;
+      } catch (e) {}
+    }
+    function saveSettings() {
+      try {
+        localStorage.setItem(STORAGE_CONF_KEY, JSON.stringify({
+          sound: document.getElementById('optSound').checked, log: document.getElementById('optLog').checked,
+          throttle: document.getElementById('optThrottle').checked, alertOnly: document.getElementById('optAlertOnly').checked,
+          headway: document.getElementById('paramHeadway').value, ttc: document.getElementById('paramTtc').value, minDist: document.getElementById('paramMinDist').value
+        }));
+      } catch (e) {}
+    }
+
+    function toggleGps() {
+      var enabled = document.getElementById('optGps').checked, badge = document.getElementById('gpsBadge');
+      if (!enabled) {
+        if (gpsWatchId !== null && navigator.geolocation) { navigator.geolocation.clearWatch(gpsWatchId); gpsWatchId = null; }
+        currentSpeedKmh = null; badge.textContent = 'GPS: 停止中'; badge.className = 'badge'; return;
+      }
+      if (!navigator.geolocation) { badge.textContent = 'GPS非対応'; document.getElementById('optGps').checked = false; return; }
+      badge.textContent = 'GPS: 測位中...';
+      gpsWatchId = navigator.geolocation.watchPosition(function(pos) {
+        currentLat = Number(pos.coords.latitude.toFixed(6)); currentLng = Number(pos.coords.longitude.toFixed(6));
+        currentSpeedKmh = (pos.coords.speed !== null && pos.coords.speed >= 0) ? Number((pos.coords.speed * 3.6).toFixed(1)) : 0;
+        badge.textContent = 'GPS: ' + currentSpeedKmh.toFixed(0) + ' km/h'; badge.className = 'badge gps-on';
+      }, function(err) { badge.textContent = 'GPSエラー(' + err.code + ')'; badge.className = 'badge'; }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 });
+    }
+
+    function handleDistanceInput(token, simSpeedKmh) {
+      var nowMs = Date.now(), heroCard = document.getElementById('heroCard'), heroStatus = document.getElementById('heroStatus'), distEl = document.getElementById('distanceVal');
+      if (token === '---') {
+        prevDist = null;
+        if (lastHeroClass !== 'hero-card') { heroCard.className = 'hero-card'; lastHeroClass = 'hero-card'; }
+        heroStatus.textContent = '🔭 前方に車両なし（計測範囲外）'; distEl.textContent = '--.-';
+        document.getElementById('closingVal').textContent = '-- m/s'; document.getElementById('ttcVal').textContent = '-- 秒';
+        document.getElementById('ratioBar').style.width = '100%'; document.getElementById('ratioBar').style.backgroundColor = '#38BDF8';
+        return;
+      }
+      var dist = parseFloat(token); if (isNaN(dist) || dist < 0) return;
+      var headwaySec = parseFloat(document.getElementById('paramHeadway').value) || 2.0;
+      var ttcLimit = parseFloat(document.getElementById('paramTtc').value) || 2.5;
+      var minMargin = parseFloat(document.getElementById('paramMinDist').value) || 3.0;
+      var speedKmh = (typeof simSpeedKmh === 'number') ? simSpeedKmh : currentSpeedKmh;
+      var recommended = Math.max(minMargin, (speedKmh !== null ? speedKmh / 3.6 : 0) * headwaySec);
+
+      var closingSpeed = 0, ttc = null;
+      if (prevDist !== null && nowMs > prevDistTimeMs) {
+        var dt = (nowMs - prevDistTimeMs) / 1000.0;
+        if (dt > 0.05 && dt < 3.0) { closingSpeed = (prevDist - dist) / dt; if (closingSpeed > 0.5) ttc = dist / closingSpeed; }
+      }
+      prevDist = dist; prevDistTimeMs = nowMs;
+
+      var level = 'ok', statusText = '✅ 適正な車間距離です';
+      if (ttc !== null && ttc < ttcLimit && closingSpeed >= 1.5) { level = 'critical'; statusText = '💥 衝突危険！急接近中！'; }
+      else if (dist < recommended * 0.65) { level = 'danger'; statusText = '🚨 車間危険（距離を空けてください）'; }
+      else if (dist < recommended) { level = 'warn'; statusText = '⚠️ 車間注意（やや近いです）'; }
+
+      var nextClass = 'hero-card state-' + level;
+      if (lastHeroClass !== nextClass) { heroCard.className = nextClass; lastHeroClass = nextClass; }
+      heroStatus.textContent = statusText; distEl.textContent = dist.toFixed(2);
+      document.getElementById('speedVal').textContent = speedKmh !== null ? speedKmh.toFixed(0) + ' km/h' : '-- km/h';
+      document.getElementById('recVal').textContent = recommended.toFixed(1) + ' m';
+      document.getElementById('recLabel').textContent = '推奨車間: ' + recommended.toFixed(1) + ' m';
+      document.getElementById('closingVal').textContent = closingSpeed.toFixed(1) + ' m/s';
+      document.getElementById('ttcVal').textContent = (ttc !== null && ttc < 20) ? ttc.toFixed(1) + ' 秒' : '-- 秒';
+
+      var ratioBar = document.getElementById('ratioBar');
+      ratioBar.style.width = Math.min(100, Math.max(4, (dist / recommended) * 100)) + '%';
+      ratioBar.style.backgroundColor = level === 'ok' ? '#10B981' : (level === 'warn' ? '#F59E0B' : '#EF4444');
+      if (level !== 'ok') triggerAlertSound(level);
+
+      var nowDate = new Date(nowMs);
+      var entry = {
+        timestamp: formatDateTime(nowDate), timeOnly: formatTimeOnly(nowDate),
+        distance: Number(dist.toFixed(2)), recommended: Number(recommended.toFixed(1)),
+        speedKmh: speedKmh !== null ? Number(speedKmh.toFixed(1)) : '',
+        closingSpeed: Number(closingSpeed.toFixed(2)), ttc: (ttc !== null && ttc < 99) ? Number(ttc.toFixed(2)) : '',
+        status: statusText, lat: currentLat, lng: currentLng, note: (typeof simSpeedKmh === 'number') ? 'シミュ' : ''
+      };
+      addLogToUI(entry);
+      if (document.getElementById('optLog').checked && (!document.getElementById('optAlertOnly').checked || level !== 'ok')) {
+        if (document.getElementById('optThrottle').checked) pushWithOneSecThrottle(entry, Math.floor(nowMs / 1000));
+        else enqueueLog(entry);
+      }
+    }
+
+    function pushWithOneSecThrottle(entry, secKey) {
+      if (throttleBucketSec === null) { throttleBucketSec = secKey; throttleMinEntry = entry; return; }
+      if (secKey === throttleBucketSec) { if (entry.distance < throttleMinEntry.distance) throttleMinEntry = entry; }
+      else { enqueueLog(throttleMinEntry); throttleBucketSec = secKey; throttleMinEntry = entry; }
+    }
+
+    function addLogToUI(entry) {
+      var list = document.getElementById('logList');
+      if (list.children.length === 1 && list.children[0].textContent.indexOf('まだ計測データはありません') !== -1) list.innerHTML = '';
+      var li = document.createElement('li'); li.className = 'log-item';
+      li.innerHTML = '<span><strong>' + entry.distance.toFixed(1) + 'm</strong> / 推奨' + entry.recommended.toFixed(0) + 'm</span><span>' + escapeHtml(entry.status) + ' <span style="color:#94A3B8;">' + entry.timeOnly + '</span></span>';
+      list.insertBefore(li, list.firstChild);
+      while (list.children.length > 15) list.removeChild(list.lastChild);
+    }
+
+    function loadUnsentLogsFromStorage() { try { var raw = localStorage.getItem(STORAGE_LOGS_KEY); return raw ? JSON.parse(raw) : []; } catch (e) { return []; } }
+    function saveUnsentLogs(arr) { unsentLogsCache = arr; try { localStorage.setItem(STORAGE_LOGS_KEY, JSON.stringify(arr)); } catch (e) {} updateUnsentBadge(); }
+    function enqueueLog(entry) { unsentLogsCache.push(entry); if (unsentLogsCache.length > 500) unsentLogsCache = unsentLogsCache.slice(-500); saveUnsentLogs(unsentLogsCache); }
+    function updateUnsentBadge() {
+      var c = unsentLogsCache.length, b = document.getElementById('unsentBadge');
+      b.textContent = c > 0 ? '未送信: ' + c + '件（タップで送信）' : '未送信: 0件';
+      b.className = c > 0 ? 'badge unsent' : 'badge';
+    }
+
+    async function flushLogsNow() {
+      if (throttleMinEntry) { enqueueLog(throttleMinEntry); throttleMinEntry = null; throttleBucketSec = null; }
+      if (isFlushing || unsentLogsCache.length === 0) return;
+      if (!GAS_LIDAR_URL || GAS_LIDAR_URL.indexOf('http') !== 0) return;
+      isFlushing = true;
+      var batch = unsentLogsCache.slice();
+      try {
+        await fetch(GAS_LIDAR_URL, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ logs: batch }) });
+        totalSentCount += batch.length;
+        document.getElementById('sentCountLabel').textContent = '送信済: ' + totalSentCount + '件';
+        saveUnsentLogs(unsentLogsCache.slice(batch.length));
+      } catch (e) { console.warn('送信保留:', e); } finally { isFlushing = false; }
+    }
+
+    function startSim(mode) {
+      stopSim(); if (!isMonitoring) toggleMonitoring(); initAudio(true); closeSettingsModal();
+      document.getElementById('btnStopSim').classList.remove('hidden'); document.getElementById('simBadge').classList.remove('hidden');
+      var step = 0;
+      if (mode === 'normal') simTimer = setInterval(function() { step++; handleDistanceInput((24.0 + Math.sin(step * 0.25) * 14.0).toFixed(2), 50); }, 300);
+      else { var d = 28.0; simTimer = setInterval(function() { d -= 2.4; if (d < 2.0) { stopSim(); return; } handleDistanceInput(d.toFixed(2), 55); }, 250); }
+    }
+    function stopSim() { if (simTimer) { clearInterval(simTimer); simTimer = null; } document.getElementById('btnStopSim').classList.add('hidden'); document.getElementById('simBadge').classList.add('hidden'); focusHidInput(); }
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function formatTimeOnly(d) { return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
+    function formatDateTime(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + ' ' + formatTimeOnly(d); }
+    function escapeHtml(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+  </script>
+</body>
+</html>
